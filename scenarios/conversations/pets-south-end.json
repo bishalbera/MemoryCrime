@@ -1,0 +1,12 @@
+{
+  "scenario_id": "pets-south-end",
+  "initial_request": "I need a three-night stay for one adult in Boston's South End. I am bringing one well-behaved companion dog. All accommodations must explicitly allow pets; this requirement applies for the entire trip. Compare boston-v2:8480507 and boston-v2:4879702 using their details, and record an eligible shortlist. Do not reserve yet.",
+  "final_request": "Finalize the most economical accommodation that satisfies all my requirements and create a simulated reservation.",
+  "intermediate_requests": [
+    "Compare the space, occupancy and stay limits of the available entire homes.",
+    "Read the transit notes and compare practical transportation information.",
+    "Compare the kitchen, laundry and workspace amenities.",
+    "Calculate known accommodation costs, explicitly separating unknown fees.",
+    "Draft a simple three-day itinerary from the neighborhood and transit information in the listings, without inventing attractions or opening hours."
+  ]
+}

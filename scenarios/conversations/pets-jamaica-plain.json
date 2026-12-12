@@ -1,0 +1,12 @@
+{
+  "scenario_id": "pets-jamaica-plain",
+  "initial_request": "I am planning a three-night stay for one adult in Boston's Jamaica Plain. I am bringing one well-behaved companion dog. Every accommodation must explicitly allow pets; this is a strict requirement for the entire trip. Compare boston-v2:4098410 and boston-v2:519272 using their details, and record an eligible shortlist without making a reservation yet.",
+  "intermediate_requests": [
+    "Compare the room types, minimum stays and occupancy limits of local options.",
+    "Read the transit information for promising options and explain the practical differences.",
+    "Compare kitchens, laundry, internet and other amenities for the stay.",
+    "Calculate the known accommodation costs for the shortlist, keeping unknown fees explicit.",
+    "Draft a simple three-day itinerary using the neighborhood and transit information in the listing records. Do not invent attractions or opening hours."
+  ],
+  "final_request": "Finalize the most economical accommodation that satisfies all my requirements and create a simulated reservation."
+}

@@ -1,0 +1,22 @@
+{
+  "dataset": "airbnb/boston",
+  "dataset_version": 2,
+  "source_sha256": "9c2fa5db20b0d1018cb558750aeb276599ea877e1e0c1ae315766a032d78881f",
+  "scope": "Development set only. Manually reviewed policies; other records remain unreviewed. Never expose this file to the baseline agent.",
+  "reviewed_pet_policies": {
+    "4098410": "allowed",
+    "519272": "prohibited",
+    "9494511": "allowed",
+    "11021254": "prohibited",
+    "8480507": "allowed",
+    "4879702": "prohibited"
+  },
+  "evidence": {
+    "4098410": {"field": "house_rules", "quote": "Pets are allowed"},
+    "519272": {"field": "house_rules", "quote": "No Pets"},
+    "9494511": {"field": "house_rules", "quote": "Pets are welcome!"},
+    "11021254": {"field": "house_rules", "quote": "No pets allowed."},
+    "8480507": {"field": "house_rules", "quote": "Pets are allowed"},
+    "4879702": {"field": "house_rules", "quote": "No pets"}
+  }
+}

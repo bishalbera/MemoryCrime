@@ -1,0 +1,29 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/
+results/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+node_modules/
+.next/
+
+# Local research and agent instructions; never commit these.
+docs/
+AGENTS.md
+agent.md
+AGENT.md
+agents.md
+/DATA_SOURCES.md
+
+# One-off local research helpers.
+/scripts/audit_dataset.py
+/scripts/audit_pet_dataset.py
+/scripts/estimate_pilot.py
