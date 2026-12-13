@@ -4,7 +4,7 @@ import sentry_sdk
 from langchain_core.messages import SystemMessage, messages_to_dict
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.runnables import RunnableLambda
-from langmem.short_term import summarize_messages
+from langmem.short_term import RunningSummary, summarize_messages
 
 
 class FullContext:
@@ -21,16 +21,57 @@ class StockCompaction:
 
     name = "stock_compaction"
 
-    def __init__(self, settings, model, calls, artifacts, *, counter=count_tokens_approximately):
+    def __init__(
+        self, settings, model, calls, artifacts, *, tools=(), counter=count_tokens_approximately
+    ):
         if settings.summary_token_budget >= settings.context_target_tokens:
             raise ValueError("Summary budget must be smaller than target context")
         self.settings, self.model, self.calls, self.artifacts = settings, model, calls, artifacts
         self.counter = counter
+        self.tools = tools
         self.compactions = 0
         self.running_summary = None
         self.events = []
         self._effective = []
         self._seen_ids = set()
+
+    def restore(self, archive, framework, *, summary, summarized_ids, last_id, compactions):
+        if self.running_summary is not None or self.compactions:
+            raise ValueError("Only a fresh memory strategy can restore a checkpoint")
+
+        def forbidden(_):
+            raise ValueError("Restoring this checkpoint would require another summarization")
+
+        running = RunningSummary(
+            summary=summary,
+            summarized_message_ids=set(summarized_ids),
+            last_summarized_message_id=last_id,
+        )
+        restored = summarize_messages(
+            archive,
+            running_summary=running,
+            model=RunnableLambda(forbidden),
+            max_tokens=self.settings.context_target_tokens,
+            max_tokens_before_summary=self.settings.compaction_threshold,
+            max_summary_tokens=self.settings.summary_token_budget,
+            token_counter=self.counter,
+        )
+        archive_ids = {m.id for m in archive}
+
+        def comparable(messages):
+            data = messages_to_dict(messages)
+            for item in data:
+                # LangMem regenerates only its synthetic summary-system message ID.
+                if item["type"] == "system" and item["data"].get("id") not in archive_ids:
+                    item["data"]["id"] = None
+            return data
+
+        if comparable(restored.messages) != comparable(framework):
+            raise ValueError("Restored working context does not match the saved checkpoint")
+        self.running_summary = running
+        self.compactions = compactions
+        self._effective = list(framework)
+        self._seen_ids = {m.id for m in archive}
 
     def prepare(self, archive, *, enabled=True):
         if not enabled:
@@ -58,7 +99,9 @@ class StockCompaction:
                     "memory.tokens.before": before,
                 },
             ) as span:
-                response = self.calls.invoke(self.model, messages, role="summarizer")
+                response = self.calls.invoke(
+                    self.model, messages, role="summarizer", tools=self.tools
+                )
                 summary_response.append(response)
                 span.set_attribute(
                     "memory.summary.tokens", self.counter([SystemMessage(content=response.content)])

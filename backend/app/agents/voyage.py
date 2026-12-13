@@ -7,6 +7,7 @@ from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from app.agents.context import executor_context
 from app.agents.models import ModelCalls, create_model
 from app.agents.tools import build_tools
 from app.catalog import Catalog
@@ -47,6 +48,7 @@ class Voyage:
         self.compaction_enabled = True
         self.tool_invocations = []
         self.checkpoint_ids = []
+        self.parent_checkpoint_id = None
         self.tools = build_tools(catalog, self.session_id)
         self.model = model if model is not None else create_model(settings)
         if strategy == "full_context":
@@ -55,7 +57,9 @@ class Voyage:
             summary_model = (
                 summarizer if summarizer is not None else create_model(settings, role="summarizer")
             )
-            self.memory = StockCompaction(settings, summary_model, self.call_driver, artifacts)
+            self.memory = StockCompaction(
+                settings, summary_model, self.call_driver, artifacts, tools=self.tools
+            )
         else:
             raise ValueError("Unknown memory strategy")
 
@@ -68,7 +72,8 @@ class Voyage:
                     "memory.strategy": self.memory.name,
                 },
             ) as span:
-                effective = self.memory.prepare(state["messages"], enabled=self.compaction_enabled)
+                framework = self.memory.prepare(state["messages"], enabled=self.compaction_enabled)
+                effective, continuation_id = executor_context(framework)
                 span.set_attribute("memory.compaction.index", self.memory.compactions)
                 span.set_attribute("memory.tokens.after", count_tokens_approximately(effective))
                 checkpoint_id = str(uuid4())
@@ -76,19 +81,21 @@ class Voyage:
                     "checkpoint_id": checkpoint_id,
                     "parent_checkpoint_id": self.checkpoint_ids[-1]
                     if self.checkpoint_ids
-                    else None,
+                    else self.parent_checkpoint_id,
                     "run_id": self.session_id,
                     "experiment_id": budget.experiment_id,
                     "trace_id": span.trace_id,
                     "strategy": self.memory.name,
                     "compaction_index": self.memory.compactions,
                     "content_captured": artifacts.capture_content,
+                    "provider_continuation_message_id": continuation_id,
                 }
                 artifacts.write(
                     "context_snapshot",
                     metadata,
                     {
                         "archive": messages_to_dict(state["messages"]),
+                        "framework_effective_messages": messages_to_dict(framework),
                         "effective_messages": messages_to_dict(effective),
                         "summary": self.memory.running_summary.summary
                         if self.memory.running_summary
@@ -98,7 +105,11 @@ class Voyage:
                 )
                 self.checkpoint_ids.append(checkpoint_id)
             response = self.call_driver.invoke(
-                self.model, effective, role="executor", tools=self.tools
+                self.model,
+                effective,
+                role="executor",
+                tools=self.tools,
+                checkpoint_id=checkpoint_id,
             )
             return {"messages": [response]}
 
@@ -114,7 +125,12 @@ class Voyage:
             )
             artifacts.write(
                 "tool_execution",
-                {"session_id": self.session_id, "preceding_message_count": before},
+                {
+                    "session_id": self.session_id,
+                    "preceding_message_count": before,
+                    "checkpoint_id": self.checkpoint_ids[-1],
+                    "executor_call_id": self.call_driver.last_call_ids["executor"],
+                },
                 messages_to_dict(result["messages"]),
             )
             return result
@@ -135,8 +151,18 @@ class Voyage:
         self.compaction_enabled = allow_compaction
         if not message.strip() or len(message) > 20000:
             raise ValueError("User turn must contain 1–20000 characters")
-        sentry_sdk.ai.set_conversation_id(self.session_id)
         inputs = [*self.history, HumanMessage(content=message, id=str(uuid4()))]
+        return self._execute(inputs)
+
+    def continue_turn(self):
+        """Continue an explicitly restored pre-executor checkpoint without adding a user turn."""
+        if self.failed or not self.parent_checkpoint_id or self.checkpoint_ids:
+            raise ValueError("Only a fresh restored checkpoint can continue a pending turn")
+        self.compaction_enabled = True
+        return self._execute(self.history)
+
+    def _execute(self, inputs):
+        sentry_sdk.ai.set_conversation_id(self.session_id)
         with sentry_sdk.start_span(
             name="Voyage conversation turn",
             attributes={

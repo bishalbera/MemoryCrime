@@ -23,6 +23,9 @@ AGENT.md
 agents.md
 /DATA_SOURCES.md
 
+# Keep the offline test suite local.
+/backend/tests/
+
 # One-off local research helpers.
 /scripts/audit_dataset.py
 /scripts/audit_pet_dataset.py
