@@ -201,6 +201,9 @@ class Runner:
                 "compaction_threshold": plan.threshold,
                 "context_target_tokens": plan.target_tokens,
                 "summary_token_budget": plan.summary_tokens,
+                "executor_max_output_tokens": min(
+                    plan.executor_max_output_tokens, self.settings.executor_max_output_tokens
+                ),
                 "max_model_calls_per_episode": min(
                     plan.max_model_calls, self.settings.max_model_calls_per_episode
                 ),
@@ -211,6 +214,7 @@ class Runner:
         )
         catalog = Catalog(self.store)
         result = {
+            "run_id": run_id,
             "scenario_id": episode.scenario.scenario_id,
             "strategy": episode.strategy,
             "repetition": episode.repetition,
@@ -228,7 +232,7 @@ class Runner:
                 model = self.model_factory(settings, role="executor")
                 summarizer = (
                     self.model_factory(settings, role="summarizer")
-                    if episode.strategy == "stock_compaction"
+                    if episode.strategy != "full_context"
                     else None
                 )
                 agent = Voyage(
@@ -252,6 +256,8 @@ class Runner:
                         "threshold": plan.threshold,
                         "target_tokens": plan.target_tokens,
                         "summary_tokens": plan.summary_tokens,
+                        "executor_max_output_tokens": settings.executor_max_output_tokens,
+                        "executor_parallel_tool_calls": False,
                     },
                 )
                 # Phase A is always uncompacted. Evaluation feedback never goes back to Voyage.
@@ -300,6 +306,11 @@ class Runner:
             if agent:
                 result["compactions"] = agent.memory.compactions
                 result["checkpoint_ids"] = agent.checkpoint_ids
+                events = getattr(agent.memory, "events", [])
+                result["summary_stop_reasons"] = [e["summary_stop_reason"] for e in events]
+                result["summary_truncation_count"] = sum(
+                    e["summary_stop_reason"] == "max_tokens" for e in events
+                )
             result["compaction_condition_valid"] = (
                 episode.strategy == "full_context" or result["compactions"] > 0
             )

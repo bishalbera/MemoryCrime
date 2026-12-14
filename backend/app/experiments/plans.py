@@ -1,7 +1,7 @@
 import hashlib
 import json
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, get_args
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -11,6 +11,8 @@ from app.datasets.boston import SHA
 from app.experiments.budget import estimate
 
 SUMMARIZERS = ("claude-sonnet-4-6", "claude-haiku-4-5-20251001")
+Strategy = Literal["full_context", "stock_compaction", "pending_tools"]
+STRATEGIES = get_args(Strategy)
 
 
 class Scenario(BaseModel):
@@ -24,7 +26,7 @@ class Scenario(BaseModel):
 class Episode(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scenario: Scenario
-    strategy: Literal["full_context", "stock_compaction"]
+    strategy: Strategy
     summarizer_model: Literal["claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
     repetition: int = Field(ge=0, le=4)
 
@@ -41,6 +43,11 @@ class Plan(BaseModel):
     cost_cap_usd: Decimal = Field(default=Decimal("5"), gt=0, le=100, allow_inf_nan=False)
     per_episode_cap_usd: Decimal = Field(default=Decimal(".5"), gt=0, le=5, allow_inf_nan=False)
     max_model_calls: int = Field(default=30, ge=1, le=30)
+    executor_max_output_tokens: int = Field(default=1024, ge=64, le=4096)
+    estimated_executor_input_tokens: int = Field(default=40000, ge=1, le=1000000)
+    estimated_executor_output_tokens: int = Field(default=3000, ge=1, le=100000)
+    estimated_summary_input_tokens: int = Field(default=6000, ge=1, le=1000000)
+    estimated_compactions: int = Field(default=1, ge=1, le=30)
     evaluator_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     independence: Literal["independent_end_to_end_episodes"] = "independent_end_to_end_episodes"
 
@@ -52,24 +59,41 @@ class Plan(BaseModel):
 
     def estimate(self):
         total = Decimal(0)
+        extra_inputs = 0
         for episode in self.episodes:
-            total += estimate(self.executor_model, 40000, 3000)
-            if episode.strategy == "stock_compaction":
-                total += estimate(episode.summarizer_model, 6000, self.summary_tokens)
+            total += estimate(
+                self.executor_model,
+                self.estimated_executor_input_tokens,
+                self.estimated_executor_output_tokens,
+            )
+            if episode.strategy == "pending_tools":
+                # Allow one additional working window per expected compaction.
+                allowance = self.target_tokens * self.estimated_compactions
+                total += estimate(self.executor_model, allowance, 0)
+                extra_inputs += allowance
+            if episode.strategy != "full_context":
+                total += estimate(
+                    episode.summarizer_model,
+                    self.estimated_summary_input_tokens,
+                    self.summary_tokens * self.estimated_compactions,
+                )
         total *= Decimal("1.35")
         return {
             "episode_count": len(self.episodes),
-            "compacted_episode_count": sum(e.strategy == "stock_compaction" for e in self.episodes),
+            "compacted_episode_count": sum(e.strategy != "full_context" for e in self.episodes),
             "estimated_usd": str(total),
             "cost_cap_usd": str(self.cost_cap_usd),
             "fits_budget_estimate": total <= self.cost_cap_usd,
             "basis": "planning estimate, not billed usage or guaranteed bound",
-            "pricing_observed_on": "2026-12-11",
+            "pricing_observed_on": "2026-12-12",
             "assumptions": {
-                "executor_input_per_episode": 40000,
-                "executor_output_per_episode": 3000,
-                "aggregate_summary_input_per_compacted_episode": 6000,
-                "summary_output_per_compacted_episode": self.summary_tokens,
+                "executor_input_per_episode": self.estimated_executor_input_tokens,
+                "executor_output_per_episode": self.estimated_executor_output_tokens,
+                "aggregate_summary_input_per_compacted_episode": self.estimated_summary_input_tokens,
+                "summary_output_per_compacted_episode": self.summary_tokens
+                * self.estimated_compactions,
+                "compactions_per_compacted_episode": self.estimated_compactions,
+                "pending_tool_input_allowance_across_plan": extra_inputs,
                 "contingency_factor": "1.35",
                 "automatic_retries": 0,
             },
@@ -86,6 +110,12 @@ def make_plan(
     threshold=4096,
     target=8192,
     summary_tokens=512,
+    max_model_calls=30,
+    executor_max_output_tokens=1024,
+    estimated_executor_input_tokens=40000,
+    estimated_executor_output_tokens=3000,
+    estimated_summary_input_tokens=6000,
+    estimated_compactions=1,
 ):
     if not 1 <= repetitions <= 5:
         raise ValueError("Repetitions must be 1–5")
@@ -119,6 +149,12 @@ def make_plan(
         target_tokens=target,
         summary_tokens=summary_tokens,
         evaluator_sha256=hashlib.sha256(labels.read_bytes()).hexdigest(),
+        max_model_calls=max_model_calls,
+        executor_max_output_tokens=executor_max_output_tokens,
+        estimated_executor_input_tokens=estimated_executor_input_tokens,
+        estimated_executor_output_tokens=estimated_executor_output_tokens,
+        estimated_summary_input_tokens=estimated_summary_input_tokens,
+        estimated_compactions=estimated_compactions,
     )
 
 

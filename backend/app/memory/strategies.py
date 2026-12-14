@@ -6,6 +6,8 @@ from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.runnables import RunnableLambda
 from langmem.short_term import RunningSummary, summarize_messages
 
+from app.memory.pending import preserve_pending_tools
+
 
 class FullContext:
     name = "full_context"
@@ -159,3 +161,12 @@ class StockCompaction:
         self._effective = result.messages
         self._seen_ids = {m.id for m in archive}
         return result.messages
+
+
+class PendingToolCompaction(StockCompaction):
+    """Apply protection only after the normal provider conversation bridge."""
+
+    name = "pending_tools"
+
+    def protect(self, archive, effective):
+        return preserve_pending_tools(archive, effective, self.settings.context_target_tokens)

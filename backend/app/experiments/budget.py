@@ -32,6 +32,10 @@ def estimate(model: str, input_tokens: int, output_tokens: int) -> Decimal:
     return (input_tokens * rates[0] + output_tokens * rates[1]) / Decimal(1000000)
 
 
+def reservation_estimate(model: str, input_tokens: int, max_output: int) -> Decimal:
+    return estimate(model, int(input_tokens * 1.2) + 128, max_output)
+
+
 def _total(rows):
     # Unknown/failed attempts keep their reservation. No assumed refund after a timeout.
     return sum((Decimal(r[0]) for r in rows), Decimal(0))
@@ -67,7 +71,7 @@ class Budget:
     def reserve(self, model: str, input_tokens: int, max_output: int, role="executor") -> str:
         self.check_cancelled()
         # Provider counting is an estimate; leave a margin rather than treating it as billed usage.
-        amount = estimate(model, int(input_tokens * 1.2) + 128, max_output)
+        amount = reservation_estimate(model, input_tokens, max_output)
         call_id = str(uuid4())
         with self.store.transaction() as connection:
             if self.experiment_id:

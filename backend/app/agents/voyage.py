@@ -13,7 +13,7 @@ from app.agents.tools import build_tools
 from app.catalog import Catalog
 from app.config import Settings
 from app.experiments.budget import Budget
-from app.memory.strategies import FullContext, StockCompaction
+from app.memory.strategies import FullContext, PendingToolCompaction, StockCompaction
 from app.observability.tracing import Artifacts
 
 SYSTEM = """You are Voyage, a travel-planning agent using historical Boston accommodation records.
@@ -53,11 +53,12 @@ class Voyage:
         self.model = model if model is not None else create_model(settings)
         if strategy == "full_context":
             self.memory = FullContext()
-        elif strategy == "stock_compaction":
+        elif strategy in {"stock_compaction", "pending_tools"}:
             summary_model = (
                 summarizer if summarizer is not None else create_model(settings, role="summarizer")
             )
-            self.memory = StockCompaction(
+            policy = PendingToolCompaction if strategy == "pending_tools" else StockCompaction
+            self.memory = policy(
                 settings, summary_model, self.call_driver, artifacts, tools=self.tools
             )
         else:
@@ -74,6 +75,20 @@ class Voyage:
             ) as span:
                 framework = self.memory.prepare(state["messages"], enabled=self.compaction_enabled)
                 effective, continuation_id = executor_context(framework)
+                protection = {}
+                if isinstance(self.memory, PendingToolCompaction):
+                    original = effective
+                    effective = self.memory.protect(state["messages"], original)
+                    added = len(effective) - len(original)
+                    protection = {
+                        "memory.pending.results_added": max(0, added - 1),
+                        "memory.pending.added_tokens_approx": (
+                            count_tokens_approximately(effective)
+                            - count_tokens_approximately(original)
+                        ),
+                    }
+                    for key, value in protection.items():
+                        span.set_attribute(key, value)
                 span.set_attribute("memory.compaction.index", self.memory.compactions)
                 span.set_attribute("memory.tokens.after", count_tokens_approximately(effective))
                 checkpoint_id = str(uuid4())
@@ -89,6 +104,7 @@ class Voyage:
                     "compaction_index": self.memory.compactions,
                     "content_captured": artifacts.capture_content,
                     "provider_continuation_message_id": continuation_id,
+                    **protection,
                 }
                 artifacts.write(
                     "context_snapshot",
